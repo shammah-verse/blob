@@ -6,5 +6,10 @@ public enum ExecutionStatus {
     RUNNING,
     SUCCESS,
     FAILED,
-    CANCELLED
+    CANCELLED;
+
+    /** Whether this is a final state that must not transition further. */
+    public boolean isTerminal() {
+        return this == SUCCESS || this == FAILED || this == CANCELLED;
+    }
 }

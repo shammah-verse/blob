@@ -1,10 +1,12 @@
 package com.blobai.capability.service;
 
 import com.blobai.capability.domain.Capability;
+import com.blobai.capability.domain.CapabilityUsageHistory;
 import com.blobai.capability.domain.CapabilityVersion;
 import com.blobai.capability.dto.CapabilityCreationResult;
 import com.blobai.capability.dto.CreateCapabilityRequest;
 import com.blobai.capability.repository.CapabilityRepository;
+import com.blobai.capability.repository.CapabilityUsageHistoryRepository;
 import com.blobai.capability.repository.CapabilityVersionRepository;
 import com.blobai.capability.similarity.CapabilityNameNormalizer;
 import com.blobai.capability.similarity.LexicalCapabilitySimilarityChecker;
@@ -25,6 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -41,6 +44,8 @@ class CapabilityServiceTest {
     @Mock
     private CapabilityVersionRepository versionRepository;
     @Mock
+    private CapabilityUsageHistoryRepository usageHistoryRepository;
+    @Mock
     private OrganizationAccessService accessService;
 
     private CapabilityService service;
@@ -52,6 +57,7 @@ class CapabilityServiceTest {
         service = new CapabilityService(
                 capabilityRepository,
                 versionRepository,
+                usageHistoryRepository,
                 new LexicalCapabilitySimilarityChecker(),
                 accessService);
     }
@@ -134,5 +140,60 @@ class CapabilityServiceTest {
         ArgumentCaptor<CapabilityVersion> versionCaptor = ArgumentCaptor.forClass(CapabilityVersion.class);
         verify(versionRepository).save(versionCaptor.capture());
         assertThat(versionCaptor.getValue().getVersion()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("records usage exactly once and recomputes metrics from aggregated history")
+    void recordExecutionUsage_aggregatesMetrics() {
+        Capability capability = new Capability();
+        capability.setId(UUID.randomUUID());
+        capability.setOrganizationId(organizationId);
+        capability.setUsageCount(4);
+        capability.setSuccessRate(1.0);
+        capability.setTokenSavings(100);
+
+        UUID capabilityId = capability.getId();
+        // History after this reuse: 5 total, 4 successful, 620 tokens saved.
+        when(usageHistoryRepository.countByCapabilityId(capabilityId)).thenReturn(5L);
+        when(usageHistoryRepository.countByCapabilityIdAndSuccessfulTrue(capabilityId)).thenReturn(4L);
+        when(usageHistoryRepository.sumTokensSavedByCapabilityId(capabilityId)).thenReturn(620L);
+        when(capabilityRepository.save(any(Capability.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.recordExecutionUsage(capability, UUID.randomUUID(), true, 120);
+
+        // Exactly one history row written for this reuse.
+        ArgumentCaptor<CapabilityUsageHistory> historyCaptor =
+                ArgumentCaptor.forClass(CapabilityUsageHistory.class);
+        verify(usageHistoryRepository, times(1)).saveAndFlush(historyCaptor.capture());
+        assertThat(historyCaptor.getValue().isSuccessful()).isTrue();
+        assertThat(historyCaptor.getValue().getTokensSaved()).isEqualTo(120);
+
+        assertThat(capability.getUsageCount()).isEqualTo(5);
+        assertThat(capability.getSuccessRate()).isEqualTo(4.0 / 5.0);
+        assertThat(capability.getTokenSavings()).isEqualTo(620);
+    }
+
+    @Test
+    @DisplayName("a failed reuse is recorded with zero tokens saved")
+    void recordExecutionUsage_failureSavesNoTokens() {
+        Capability capability = new Capability();
+        capability.setId(UUID.randomUUID());
+        capability.setOrganizationId(organizationId);
+
+        UUID capabilityId = capability.getId();
+        when(usageHistoryRepository.countByCapabilityId(capabilityId)).thenReturn(1L);
+        when(usageHistoryRepository.countByCapabilityIdAndSuccessfulTrue(capabilityId)).thenReturn(0L);
+        when(usageHistoryRepository.sumTokensSavedByCapabilityId(capabilityId)).thenReturn(0L);
+        when(capabilityRepository.save(any(Capability.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.recordExecutionUsage(capability, null, false, 999);
+
+        ArgumentCaptor<CapabilityUsageHistory> historyCaptor =
+                ArgumentCaptor.forClass(CapabilityUsageHistory.class);
+        verify(usageHistoryRepository).saveAndFlush(historyCaptor.capture());
+        assertThat(historyCaptor.getValue().isSuccessful()).isFalse();
+        assertThat(historyCaptor.getValue().getTokensSaved()).isZero();
+
+        assertThat(capability.getSuccessRate()).isZero();
     }
 }

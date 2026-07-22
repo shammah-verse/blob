@@ -34,4 +34,20 @@ public class AgentService {
         return agentRepository.findActiveById(agentId)
                 .orElseThrow(() -> ResourceNotFoundException.of("Agent", agentId));
     }
+
+    /**
+     * Attributes a completed execution to an agent, updating its cumulative
+     * performance counters and cached success rate. Called once per execution
+     * completion; the execution lifecycle guard ensures it is not double-counted.
+     */
+    @Transactional
+    public void recordExecutionOutcome(UUID agentId, boolean successful) {
+        Agent agent = requireActive(agentId);
+        agent.setTotalExecutions(agent.getTotalExecutions() + 1);
+        if (successful) {
+            agent.setSuccessfulExecutions(agent.getSuccessfulExecutions() + 1);
+        }
+        agent.recalculateSuccessRate();
+        agentRepository.save(agent);
+    }
 }

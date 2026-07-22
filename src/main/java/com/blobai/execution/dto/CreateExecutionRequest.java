@@ -17,6 +17,9 @@ public record CreateExecutionRequest(
 
         UUID agentId,
 
+        /** Optional capability whose reuse this execution represents. */
+        UUID capabilityId,
+
         @NotBlank(message = "taskDescription is required")
         @Size(max = 5000)
         String taskDescription

@@ -1,17 +1,20 @@
 package com.blobai.capability.service;
 
 import com.blobai.capability.domain.Capability;
+import com.blobai.capability.domain.CapabilityUsageHistory;
 import com.blobai.capability.domain.CapabilityVersion;
 import com.blobai.capability.dto.CapabilityCreationResult;
 import com.blobai.capability.dto.CapabilityResponse;
 import com.blobai.capability.dto.CreateCapabilityRequest;
 import com.blobai.capability.repository.CapabilityRepository;
+import com.blobai.capability.repository.CapabilityUsageHistoryRepository;
 import com.blobai.capability.repository.CapabilityVersionRepository;
 import com.blobai.capability.similarity.CapabilityNameNormalizer;
 import com.blobai.capability.similarity.CapabilitySimilarityChecker;
 import com.blobai.capability.similarity.CapabilitySimilarityChecker.SimilarityMatch;
 import com.blobai.common.api.PageResponse;
 import com.blobai.common.exception.ResourceNotFoundException;
+import com.blobai.common.exception.ValidationException;
 import com.blobai.organization.service.OrganizationAccessService;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Pageable;
@@ -43,15 +46,18 @@ public class CapabilityService {
 
     private final CapabilityRepository capabilityRepository;
     private final CapabilityVersionRepository versionRepository;
+    private final CapabilityUsageHistoryRepository usageHistoryRepository;
     private final CapabilitySimilarityChecker similarityChecker;
     private final OrganizationAccessService accessService;
 
     public CapabilityService(CapabilityRepository capabilityRepository,
                              CapabilityVersionRepository versionRepository,
+                             CapabilityUsageHistoryRepository usageHistoryRepository,
                              CapabilitySimilarityChecker similarityChecker,
                              OrganizationAccessService accessService) {
         this.capabilityRepository = capabilityRepository;
         this.versionRepository = versionRepository;
+        this.usageHistoryRepository = usageHistoryRepository;
         this.similarityChecker = similarityChecker;
         this.accessService = accessService;
     }
@@ -189,5 +195,54 @@ public class CapabilityService {
                 .orElseThrow(() -> ResourceNotFoundException.of("Capability", capabilityId));
         accessService.assertMember(capability.getOrganizationId());
         return CapabilityResponse.from(capability);
+    }
+
+    /**
+     * Validates that a capability exists, is active and belongs to the given
+     * organization. Used when another aggregate (e.g. an execution) references a
+     * capability, so a reference can never cross a tenant boundary.
+     *
+     * <p>Assumes the caller has already been authorized for {@code organizationId}.
+     */
+    @Transactional(readOnly = true)
+    public Capability requireActiveInOrganization(UUID capabilityId, UUID organizationId) {
+        Capability capability = capabilityRepository.findActiveById(capabilityId)
+                .orElseThrow(() -> ResourceNotFoundException.of("Capability", capabilityId));
+        if (!capability.getOrganizationId().equals(organizationId)) {
+            throw new ValidationException("Capability does not belong to the specified organization");
+        }
+        return capability;
+    }
+
+    /**
+     * Records one reuse of a capability and refreshes its live metrics.
+     *
+     * <p>Appends a {@link CapabilityUsageHistory} row (capturing the outcome and,
+     * on success, the tokens saved), then recomputes {@code success_rate} and
+     * {@code token_savings} from the full history so those values always reconcile
+     * with the append-only record. {@code usage_count} is incremented by one,
+     * consistent with how authoring an equivalent capability counts as a use.
+     *
+     * <p>Callers must invoke this exactly once per execution completion; the
+     * execution lifecycle guard (terminal state is set once) enforces that.
+     */
+    @Transactional
+    public void recordExecutionUsage(Capability capability, UUID projectId,
+                                     boolean successful, long tokensSaved) {
+        CapabilityUsageHistory history = new CapabilityUsageHistory();
+        history.setCapabilityId(capability.getId());
+        history.setProjectId(projectId);
+        history.setSuccessful(successful);
+        history.setTokensSaved(successful ? Math.max(tokensSaved, 0) : 0);
+        usageHistoryRepository.saveAndFlush(history);
+
+        long total = usageHistoryRepository.countByCapabilityId(capability.getId());
+        long succeeded = usageHistoryRepository.countByCapabilityIdAndSuccessfulTrue(capability.getId());
+        long savings = usageHistoryRepository.sumTokensSavedByCapabilityId(capability.getId());
+
+        capability.setUsageCount(capability.getUsageCount() + 1);
+        capability.setSuccessRate(total == 0 ? 0.0 : (double) succeeded / total);
+        capability.setTokenSavings(savings);
+        capabilityRepository.save(capability);
     }
 }
