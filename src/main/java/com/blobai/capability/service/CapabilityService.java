@@ -15,8 +15,11 @@ import com.blobai.capability.similarity.CapabilitySimilarityChecker.SimilarityMa
 import com.blobai.common.api.PageResponse;
 import com.blobai.common.exception.ResourceNotFoundException;
 import com.blobai.common.exception.ValidationException;
+import com.blobai.infrastructure.cache.CacheConfig;
 import com.blobai.organization.service.OrganizationAccessService;
 import com.blobai.workflow.service.WorkflowService;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -51,21 +54,25 @@ public class CapabilityService {
     private final CapabilitySimilarityChecker similarityChecker;
     private final OrganizationAccessService accessService;
     private final WorkflowService workflowService;
+    private final CapabilityQueryCache queryCache;
 
     public CapabilityService(CapabilityRepository capabilityRepository,
                              CapabilityVersionRepository versionRepository,
                              CapabilityUsageHistoryRepository usageHistoryRepository,
                              CapabilitySimilarityChecker similarityChecker,
                              OrganizationAccessService accessService,
-                             WorkflowService workflowService) {
+                             WorkflowService workflowService,
+                             CapabilityQueryCache queryCache) {
         this.capabilityRepository = capabilityRepository;
         this.versionRepository = versionRepository;
         this.usageHistoryRepository = usageHistoryRepository;
         this.similarityChecker = similarityChecker;
         this.accessService = accessService;
         this.workflowService = workflowService;
+        this.queryCache = queryCache;
     }
 
+    @CacheEvict(cacheNames = CacheConfig.CAPABILITIES, allEntries = true)
     @Transactional
     public CapabilityCreationResult create(CreateCapabilityRequest request) {
         accessService.assertMember(request.organizationId());
@@ -182,21 +189,26 @@ public class CapabilityService {
         versionRepository.save(version);
     }
 
+    /**
+     * Lists a tenant's capabilities. Authorization is enforced on every call
+     * before delegating to the cache-backed query component, so a cache hit can
+     * never serve data to a non-member.
+     */
     @Transactional(readOnly = true)
     public PageResponse<CapabilityResponse> list(UUID organizationId, Pageable pageable) {
         accessService.assertMember(organizationId);
-        return PageResponse.from(
-                capabilityRepository.findActiveByOrganization(organizationId, pageable),
-                CapabilityResponse::from);
+        return queryCache.list(organizationId, pageable);
     }
 
+    /**
+     * Searches a tenant's capabilities. Authorization is enforced before the
+     * cache-backed query so a cache hit cannot bypass the tenant guard.
+     */
     @Transactional(readOnly = true)
     public PageResponse<CapabilityResponse> search(UUID organizationId, String query, Pageable pageable) {
         accessService.assertMember(organizationId);
         String term = query == null ? "" : query.trim();
-        return PageResponse.from(
-                capabilityRepository.searchActiveByOrganization(organizationId, term, pageable),
-                CapabilityResponse::from);
+        return queryCache.search(organizationId, term, pageable);
     }
 
     @Transactional(readOnly = true)
@@ -236,6 +248,7 @@ public class CapabilityService {
      * <p>Callers must invoke this exactly once per execution completion; the
      * execution lifecycle guard (terminal state is set once) enforces that.
      */
+    @CacheEvict(cacheNames = CacheConfig.CAPABILITIES, allEntries = true)
     @Transactional
     public void recordExecutionUsage(Capability capability, UUID projectId,
                                      boolean successful, long tokensSaved) {

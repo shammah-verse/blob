@@ -5,6 +5,9 @@ import com.blobai.agent.dto.AgentResponse;
 import com.blobai.agent.repository.AgentRepository;
 import com.blobai.common.api.PageResponse;
 import com.blobai.common.exception.ResourceNotFoundException;
+import com.blobai.infrastructure.cache.CacheConfig;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +27,8 @@ public class AgentService {
         this.agentRepository = agentRepository;
     }
 
+    @Cacheable(cacheNames = CacheConfig.AGENTS,
+            key = "'page:' + #pageable.pageNumber + ':' + #pageable.pageSize + ':' + #pageable.sort")
     @Transactional(readOnly = true)
     public PageResponse<AgentResponse> list(Pageable pageable) {
         return PageResponse.from(agentRepository.findAllActive(pageable), AgentResponse::from);
@@ -40,6 +45,7 @@ public class AgentService {
      * performance counters and cached success rate. Called once per execution
      * completion; the execution lifecycle guard ensures it is not double-counted.
      */
+    @CacheEvict(cacheNames = CacheConfig.AGENTS, allEntries = true)
     @Transactional
     public void recordExecutionOutcome(UUID agentId, boolean successful) {
         Agent agent = requireActive(agentId);

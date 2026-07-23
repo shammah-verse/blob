@@ -50,6 +50,8 @@ class CapabilityServiceTest {
     private OrganizationAccessService accessService;
     @Mock
     private WorkflowService workflowService;
+    @Mock
+    private CapabilityQueryCache queryCache;
 
     private CapabilityService service;
 
@@ -63,7 +65,8 @@ class CapabilityServiceTest {
                 usageHistoryRepository,
                 new LexicalCapabilitySimilarityChecker(),
                 accessService,
-                workflowService);
+                workflowService,
+                queryCache);
     }
 
     private CreateCapabilityRequest request(String name, String category, String description) {
