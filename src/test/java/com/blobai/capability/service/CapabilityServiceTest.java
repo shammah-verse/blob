@@ -11,6 +11,7 @@ import com.blobai.capability.repository.CapabilityVersionRepository;
 import com.blobai.capability.similarity.CapabilityNameNormalizer;
 import com.blobai.capability.similarity.LexicalCapabilitySimilarityChecker;
 import com.blobai.organization.service.OrganizationAccessService;
+import com.blobai.workflow.service.WorkflowService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -47,6 +48,8 @@ class CapabilityServiceTest {
     private CapabilityUsageHistoryRepository usageHistoryRepository;
     @Mock
     private OrganizationAccessService accessService;
+    @Mock
+    private WorkflowService workflowService;
 
     private CapabilityService service;
 
@@ -59,7 +62,8 @@ class CapabilityServiceTest {
                 versionRepository,
                 usageHistoryRepository,
                 new LexicalCapabilitySimilarityChecker(),
-                accessService);
+                accessService,
+                workflowService);
     }
 
     private CreateCapabilityRequest request(String name, String category, String description) {

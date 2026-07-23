@@ -16,6 +16,7 @@ import com.blobai.common.api.PageResponse;
 import com.blobai.common.exception.ResourceNotFoundException;
 import com.blobai.common.exception.ValidationException;
 import com.blobai.organization.service.OrganizationAccessService;
+import com.blobai.workflow.service.WorkflowService;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -49,22 +50,31 @@ public class CapabilityService {
     private final CapabilityUsageHistoryRepository usageHistoryRepository;
     private final CapabilitySimilarityChecker similarityChecker;
     private final OrganizationAccessService accessService;
+    private final WorkflowService workflowService;
 
     public CapabilityService(CapabilityRepository capabilityRepository,
                              CapabilityVersionRepository versionRepository,
                              CapabilityUsageHistoryRepository usageHistoryRepository,
                              CapabilitySimilarityChecker similarityChecker,
-                             OrganizationAccessService accessService) {
+                             OrganizationAccessService accessService,
+                             WorkflowService workflowService) {
         this.capabilityRepository = capabilityRepository;
         this.versionRepository = versionRepository;
         this.usageHistoryRepository = usageHistoryRepository;
         this.similarityChecker = similarityChecker;
         this.accessService = accessService;
+        this.workflowService = workflowService;
     }
 
     @Transactional
     public CapabilityCreationResult create(CreateCapabilityRequest request) {
         accessService.assertMember(request.organizationId());
+
+        if (request.workflowId() != null) {
+            // A referenced workflow must exist and belong to the same tenant.
+            workflowService.requireActiveInOrganization(
+                    request.workflowId(), request.organizationId());
+        }
 
         List<Capability> candidates = collectCandidates(
                 request.organizationId(), request.name(), request.category());
