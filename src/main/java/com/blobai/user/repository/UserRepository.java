@@ -4,6 +4,8 @@ import com.blobai.user.domain.User;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -21,4 +23,7 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     @Query("select u from User u where u.id = :id and u.deletedAt is null")
     Optional<User> findActiveById(UUID id);
+
+    @Query("select u from User u where u.id in :ids and u.deletedAt is null")
+    List<User> findActiveByIds(Collection<UUID> ids);
 }

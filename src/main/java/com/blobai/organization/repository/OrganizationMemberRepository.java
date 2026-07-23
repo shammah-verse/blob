@@ -1,6 +1,7 @@
 package com.blobai.organization.repository;
 
 import com.blobai.organization.domain.OrganizationMember;
+import com.blobai.user.domain.Role;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
@@ -13,5 +14,9 @@ public interface OrganizationMemberRepository extends JpaRepository<Organization
 
     List<OrganizationMember> findByUserId(UUID userId);
 
+    List<OrganizationMember> findByOrganizationId(UUID organizationId);
+
     boolean existsByOrganizationIdAndUserId(UUID organizationId, UUID userId);
+
+    long countByOrganizationIdAndRole(UUID organizationId, Role role);
 }
