@@ -41,15 +41,18 @@ class AuthServiceTest {
     private UserRepository userRepository;
     @Mock
     private JwtService jwtService;
+    @Mock
+    private RefreshTokenService refreshTokenService;
 
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
     private AuthService authService;
 
     @BeforeEach
     void setUp() {
-        authService = new AuthService(userRepository, passwordEncoder, jwtService);
+        authService = new AuthService(userRepository, passwordEncoder, jwtService, refreshTokenService);
         lenient().when(jwtService.generateAccessToken(any(), any())).thenReturn("test-token");
         lenient().when(jwtService.getAccessTokenTtlSeconds()).thenReturn(3600L);
+        lenient().when(refreshTokenService.issue(any())).thenReturn("test-refresh-token");
     }
 
     @Test

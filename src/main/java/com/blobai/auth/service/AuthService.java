@@ -13,13 +13,14 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.UUID;
+
 /**
- * Authentication use cases: registration and login.
+ * Authentication use cases: registration, login, token refresh, and logout.
  *
- * <p>All credential handling lives here (BCrypt hashing, verification, token
- * issuance); controllers merely delegate. New self-service registrations become
- * platform {@link Role#MEMBER}s and gain organization-scoped roles only once
- * they create or are invited to an organization.
+ * <p>All credential handling lives here; controllers merely delegate. New
+ * self-service registrations become platform {@link Role#MEMBER}s and gain
+ * organization-scoped roles only once they create or are invited to an org.
  */
 @Service
 public class AuthService {
@@ -27,13 +28,16 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final RefreshTokenService refreshTokenService;
 
     public AuthService(UserRepository userRepository,
                        PasswordEncoder passwordEncoder,
-                       JwtService jwtService) {
+                       JwtService jwtService,
+                       RefreshTokenService refreshTokenService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.refreshTokenService = refreshTokenService;
     }
 
     @Transactional
@@ -49,10 +53,10 @@ public class AuthService {
         user.setRole(Role.MEMBER);
 
         User saved = userRepository.save(user);
-        return issueToken(saved);
+        return issueTokenPair(saved);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public AuthResponse login(LoginRequest request) {
         User user = userRepository.findActiveByEmail(request.email())
                 .orElseThrow(() -> new AuthenticationException("Invalid email or password"));
@@ -60,13 +64,37 @@ public class AuthService {
         if (!passwordEncoder.matches(request.password(), user.getPassword())) {
             throw new AuthenticationException("Invalid email or password");
         }
-        return issueToken(user);
+        return issueTokenPair(user);
     }
 
-    private AuthResponse issueToken(User user) {
-        String token = jwtService.generateAccessToken(user.getId(), user.getEmail());
+    /**
+     * Exchanges a valid refresh token for a new access + refresh token pair.
+     * The presented refresh token is revoked (single-use rotation).
+     */
+    @Transactional
+    public AuthResponse refresh(String rawRefreshToken) {
+        RefreshTokenService.Rotation rotation = refreshTokenService.rotate(rawRefreshToken);
+        User user = userRepository.findById(rotation.userId())
+                .orElseThrow(() -> new AuthenticationException("User not found"));
+        String accessToken = jwtService.generateAccessToken(user.getId(), user.getEmail());
         AuthResponse.UserSummary summary = new AuthResponse.UserSummary(
                 user.getId(), user.getEmail(), user.getFullName(), user.getRole());
-        return new AuthResponse(token, "Bearer", jwtService.getAccessTokenTtlSeconds(), summary);
+        return new AuthResponse(accessToken, rotation.rawToken(), "Bearer",
+                jwtService.getAccessTokenTtlSeconds(), summary);
+    }
+
+    /** Revokes the supplied refresh token (logout). Idempotent. */
+    @Transactional
+    public void logout(String rawRefreshToken) {
+        refreshTokenService.revoke(rawRefreshToken);
+    }
+
+    private AuthResponse issueTokenPair(User user) {
+        String accessToken = jwtService.generateAccessToken(user.getId(), user.getEmail());
+        String refreshToken = refreshTokenService.issue(user.getId());
+        AuthResponse.UserSummary summary = new AuthResponse.UserSummary(
+                user.getId(), user.getEmail(), user.getFullName(), user.getRole());
+        return new AuthResponse(accessToken, refreshToken, "Bearer",
+                jwtService.getAccessTokenTtlSeconds(), summary);
     }
 }
