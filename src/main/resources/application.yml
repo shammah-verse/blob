@@ -53,6 +53,15 @@ blobai:
       access-token-ttl: ${JWT_ACCESS_TTL:PT1H}
       refresh-token-ttl: ${JWT_REFRESH_TTL:P30D}
       issuer: blob-ai
+  openai:
+    api-key: ${OPENAI_API_KEY:}
+    embedding-model: ${OPENAI_EMBEDDING_MODEL:text-embedding-3-small}
+    embedding-dimensions: ${OPENAI_EMBEDDING_DIMENSIONS:1536}
+    timeout: ${OPENAI_TIMEOUT:PT10S}
+    max-retries: ${OPENAI_MAX_RETRIES:3}
+  features:
+    vector-similarity:
+      enabled: ${VECTOR_SIMILARITY_ENABLED:false}
 
 logging:
   level:
