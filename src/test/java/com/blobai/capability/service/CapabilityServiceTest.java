@@ -66,7 +66,8 @@ class CapabilityServiceTest {
                 new LexicalCapabilitySimilarityChecker(),
                 accessService,
                 workflowService,
-                queryCache);
+                queryCache,
+                Optional.empty());
     }
 
     private CreateCapabilityRequest request(String name, String category, String description) {

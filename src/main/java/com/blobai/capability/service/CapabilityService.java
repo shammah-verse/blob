@@ -27,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -55,6 +56,7 @@ public class CapabilityService {
     private final OrganizationAccessService accessService;
     private final WorkflowService workflowService;
     private final CapabilityQueryCache queryCache;
+    private final Optional<CapabilityEmbeddingService> embeddingService;
 
     public CapabilityService(CapabilityRepository capabilityRepository,
                              CapabilityVersionRepository versionRepository,
@@ -62,7 +64,8 @@ public class CapabilityService {
                              CapabilitySimilarityChecker similarityChecker,
                              OrganizationAccessService accessService,
                              WorkflowService workflowService,
-                             CapabilityQueryCache queryCache) {
+                             CapabilityQueryCache queryCache,
+                             Optional<CapabilityEmbeddingService> embeddingService) {
         this.capabilityRepository = capabilityRepository;
         this.versionRepository = versionRepository;
         this.usageHistoryRepository = usageHistoryRepository;
@@ -70,6 +73,7 @@ public class CapabilityService {
         this.accessService = accessService;
         this.workflowService = workflowService;
         this.queryCache = queryCache;
+        this.embeddingService = embeddingService;
     }
 
     @CacheEvict(cacheNames = CacheConfig.CAPABILITIES, allEntries = true)
@@ -134,6 +138,7 @@ public class CapabilityService {
         }
 
         writeVersion(saved, "Initial capability definition");
+        embeddingService.ifPresent(svc -> svc.upsertEmbedding(saved));
         return CapabilityCreationResult.created(CapabilityResponse.from(saved));
     }
 
@@ -160,6 +165,8 @@ public class CapabilityService {
         Capability saved = capabilityRepository.save(capability);
         if (meaningfulChange) {
             writeVersion(saved, "Evolved via equivalent capability submission");
+            // Re-embed only when the semantic content actually changed.
+            embeddingService.ifPresent(svc -> svc.upsertEmbedding(saved));
         }
         return CapabilityCreationResult.evolved(
                 CapabilityResponse.from(saved), match.type(), match.score());
